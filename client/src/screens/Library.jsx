@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import api from "../api";
+import { gamesPath } from "../routes";
 
 import { BIOMES } from "../config.js";
 
@@ -185,7 +186,7 @@ export default function Library() {
             {monsterDialog ? (
                 <div className="w-full px-4 flex gap-2 items-center justify-center py-4 text-lg">
                     <Button onClick={() => navigate(`/swapomat/${monsterDialog.MintAddress}`)} label={"swap"} />
-                    <Button onClick={() => navigate("/games", { state: { monster: monsterDialog } })} label={"play"} />
+                    <Button onClick={() => navigate(gamesPath({ monsterId: monsterDialog.Id }))} label={"play"} />
                 </div>
             ) : (
                 <div className="w-full px-4 flex gap-2 items-center justify-between py-4 text-lg">

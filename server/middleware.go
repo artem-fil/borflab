@@ -18,14 +18,15 @@ import (
 type Middleware struct {
 	pemKey []byte
 	cfg    PrivyConfig
+	staff  *StaffStore
 }
 
-func NewMiddleware(cfg PrivyConfig) *Middleware {
+func NewMiddleware(cfg PrivyConfig, staff *StaffStore) *Middleware {
 	pemKey, err := os.ReadFile("secrets/privy_key.pem")
 	if err != nil {
 		panic("failed to read pem key file")
 	}
-	return &Middleware{cfg: cfg, pemKey: pemKey}
+	return &Middleware{cfg: cfg, pemKey: pemKey, staff: staff}
 }
 
 type PrivyClaims struct {
@@ -168,12 +169,17 @@ func (m *Middleware) RequireAuth(next func(*Responder, *http.Request)) http.Hand
 	})
 }
 
-func (m *Middleware) RequireAdmin(next func(*Responder, *http.Request)) http.Handler {
-	var adminAllowlist = []string{
-		"iamjacksleastwastedlife@gmail.com",
-		"paalwsm@gmail.com",
-	}
+type roleCtxKey struct{}
 
+// StaffRole — роль, которую RequireRole положил в контекст запроса.
+func StaffRole(r *http.Request) Role {
+	role, _ := r.Context().Value(roleCtxKey{}).(Role)
+	return role
+}
+
+// RequireRole пускает сотрудников с ролью не ниже min. Роли лежат в таблице staff,
+// сопоставление по email из токена Privy (регистр не важен). При сбое БД — отказ, не допуск.
+func (m *Middleware) RequireRole(min Role, next func(*Responder, *http.Request)) http.Handler {
 	return m.RequireAuth(func(rw *Responder, r *http.Request) {
 		claims, ok := Claims(r)
 		if !ok {
@@ -181,21 +187,27 @@ func (m *Middleware) RequireAdmin(next func(*Responder, *http.Request)) http.Han
 			return
 		}
 
-		email, ok := claims.Email()
-		if !ok {
+		role, err := m.staff.RoleOfClaims(r.Context(), claims)
+		if err != nil {
+			LogError("Mddlwr", "Cannot resolve staff role", err)
+			rw.SendInternalError()
+			return
+		}
+		if !role.AtLeast(min) {
 			rw.SendForbidden()
 			return
 		}
 
-		for _, allowed := range adminAllowlist {
-			if allowed == email {
-				next(rw, r)
-				return
-			}
-		}
-
-		rw.SendForbidden()
+		next(rw, r.WithContext(context.WithValue(r.Context(), roleCtxKey{}, role)))
 	})
+}
+
+func (m *Middleware) RequireAdmin(next func(*Responder, *http.Request)) http.Handler {
+	return m.RequireRole(RoleAdmin, next)
+}
+
+func (m *Middleware) RequireViewer(next func(*Responder, *http.Request)) http.Handler {
+	return m.RequireRole(RoleViewer, next)
 }
 
 func (m *Middleware) CORS(next http.Handler) http.Handler {

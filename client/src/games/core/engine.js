@@ -1,6 +1,6 @@
 // Игровой движок Dodge. Чистый JS, без React: canvas + requestAnimationFrame.
 // React только создаёт движок, слушает колбэки и вызывает start()/move().
-import { GAME, ORB_SPRITE as OS, SCENE } from "./config";
+import { ORB_SPRITE as OS, SCENE } from "./config";
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -24,14 +24,21 @@ export class DodgeEngine {
      * @param callbacks onMove(dir) onDodge(total) onHit() onGameOver({orbs, seconds})
      *                  onSecond(sec) onLevel(level)
      */
-    constructor({ canvas, assets, callbacks = {} }) {
+    constructor({ canvas, assets, callbacks = {}, config }) {
+        if (!config) {
+            throw new Error("DodgeEngine: server config is required");
+        }
+
         this.canvas = canvas;
         this.ctx = canvas.getContext("2d");
         this.assets = assets;
         this.cb = callbacks;
+        this.config = config;
+
         this.destroyed = false;
         this.clock = 0;
         this.last = 0;
+
         this.reset();
         this.loop = this.loop.bind(this);
         this.raf = requestAnimationFrame(this.loop);
@@ -46,14 +53,19 @@ export class DodgeEngine {
         this.recent = []; // последние спавны: для защиты от "непроходимых" паттернов
         this.t = 0;
         this.dodged = 0;
-        this.nextSpawn = GAME.startDelay;
+        this.nextSpawn = this.config.startDelay;
         this.dyingT = 0;
         this.lastSecond = 0;
         this.level = 1;
         this.moves = [];
     }
 
-    start(seed) {
+    start(seed, config) {
+        if (!config) {
+            throw new Error("DodgeEngine.start: server config is required");
+        }
+
+        this.config = config;
         this.reset();
         this.rng = mulberry32(Number.isInteger(seed) ? seed >>> 0 : (Math.random() * 4294967296) >>> 0);
         this.state = "playing";
@@ -84,14 +96,14 @@ export class DodgeEngine {
 
     // ---------- сложность ----------
     difficulty() {
-        const x = clamp01(this.t / GAME.rampSeconds);
+        const x = clamp01(this.t / this.config.rampSeconds);
         return 1 - (1 - x) * (1 - x); // быстрый старт, плавное насыщение
     }
 
     // ---------- главный цикл ----------
     loop(ts) {
         if (this.destroyed) return;
-        const dt = this.last ? Math.min((ts - this.last) / 1000, GAME.maxDt) : 0;
+        const dt = this.last ? Math.min((ts - this.last) / 1000, this.config.maxDt) : 0;
         this.last = ts;
         this.update(dt);
         this.render();
@@ -100,13 +112,13 @@ export class DodgeEngine {
 
     update(dt) {
         this.clock += dt;
-        this.visLane += (this.lane - this.visLane) * (1 - Math.exp(-GAME.moveEase * dt));
+        this.visLane += (this.lane - this.visLane) * (1 - Math.exp(-this.config.moveEase * dt));
         if (Math.abs(this.lane - this.visLane) < 0.002) this.visLane = this.lane;
 
         if (this.state === "playing") this.updatePlaying(dt);
         else if (this.state === "dying") {
             this.dyingT += dt;
-            if (this.dyingT >= GAME.dyingSeconds) {
+            if (this.dyingT >= this.config.dyingSeconds) {
                 this.state = "over";
                 this.cb.onGameOver?.({ orbs: this.dodged, seconds: this.t, moves: this.moves });
             }
@@ -132,8 +144,8 @@ export class DodgeEngine {
         this.nextSpawn -= dt;
         if (this.nextSpawn <= 0) {
             this.spawn(d);
-            const base = lerp(GAME.interval[0], GAME.interval[1], d);
-            this.nextSpawn = Math.max(GAME.minInterval, base * (1 + (this.rng() * 2 - 1) * GAME.jitter));
+            const base = lerp(this.config.interval[0], this.config.interval[1], d);
+            this.nextSpawn = Math.max(this.config.minInterval, base * (1 + (this.rng() * 2 - 1) * this.config.jitter));
         }
 
         // орбы и столкновения
@@ -141,7 +153,7 @@ export class DodgeEngine {
             o.age += dt;
             // Проверка не в момент пересечения, а на hitGrace позже:
             // кто успел уйти в последний момент — спасён.
-            if (!o.checked && o.age >= o.T + GAME.hitGrace) {
+            if (!o.checked && o.age >= o.T + this.config.hitGrace) {
                 o.checked = true;
                 if (o.lane === this.lane) {
                     this.die(o);
@@ -163,11 +175,11 @@ export class DodgeEngine {
 
     // ---------- спавн ----------
     recentLanes() {
-        return new Set(this.recent.filter((r) => this.t - r.t < GAME.safeWindow).map((r) => r.lane));
+        return new Set(this.recent.filter((r) => this.t - r.t < this.config.safeWindow).map((r) => r.lane));
     }
 
     addOrb(lane, d) {
-        this.orbs.push({ lane, age: 0, T: lerp(GAME.travel[0], GAME.travel[1], d), checked: false });
+        this.orbs.push({ lane, age: 0, T: lerp(this.config.travel[0], this.config.travel[1], d), checked: false });
         this.recent.push({ lane, t: this.t });
         if (this.recent.length > 6) this.recent.shift();
     }
@@ -178,7 +190,8 @@ export class DodgeEngine {
      */
     spawn(d) {
         const rec = this.recentLanes();
-        const pairChance = Math.max(0, d - GAME.pairStart) * (GAME.pairMaxChance / (1 - GAME.pairStart));
+        const pairChance =
+            Math.max(0, d - this.config.pairStart) * (this.config.pairMaxChance / (1 - this.config.pairStart));
 
         if (this.rng() < pairChance) {
             let pair;
@@ -238,7 +251,7 @@ export class DodgeEngine {
 
         // красная вспышка при попадании
         if (this.state === "dying" || this.state === "over") {
-            const k = this.state === "over" ? 0 : 1 - this.dyingT / GAME.dyingSeconds;
+            const k = this.state === "over" ? 0 : 1 - this.dyingT / this.config.dyingSeconds;
             if (k > 0) {
                 ctx.fillStyle = `rgba(255,50,50,${0.35 * k})`;
                 ctx.fillRect(0, 0, W, H);
@@ -306,7 +319,7 @@ export class DodgeEngine {
                 Math.sin(this.clock * 70) *
                 W *
                 0.006 *
-                (this.state === "over" ? 0 : 1 - this.dyingT / GAME.dyingSeconds);
+                (this.state === "over" ? 0 : 1 - this.dyingT / this.config.dyingSeconds);
 
         const img = dying ? this.assets.hit : moving ? this.assets.walk : this.assets.idle;
         const h0 = SCENE.charHeight * H;

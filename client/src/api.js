@@ -50,15 +50,27 @@ async function request(endpoint, options = {}) {
 
         if (!res.ok) {
             if (res.status === 401) {
+                // Токен протух/невалиден. Раньше тут был редирект на /signup (терял ссылку, на которой
+                // человек был). Теперь перезагружаем ту же страницу: Privy обновит токен или покажет вход.
+                // Не чаще раза в 30 с, чтобы не уйти в цикл при постоянном 401.
                 store.clear();
                 store.clearBorfId();
-                window.location.href = "/signup";
+                try {
+                    const last = Number(sessionStorage.getItem("last401Reload") || 0);
+                    if (Date.now() - last > 30_000) {
+                        sessionStorage.setItem("last401Reload", String(Date.now()));
+                        window.location.reload();
+                    }
+                } catch {
+                    /* sessionStorage недоступен — просто отдаём ошибку вызывающему */
+                }
             }
 
             const data = await res.json().catch(() => ({}));
             const msg = data.error || data.message || res.statusText;
 
             const err = new Error(`API Error ${res.status}: ${msg}`);
+            err.status = res.status;
             if (res.status === 404) err.notFound = true;
             throw err;
         }
@@ -183,21 +195,23 @@ export default {
         return request("/api/games");
     },
 
+    async getGameConfig(gameId) {
+        return request(`/api/games/${gameId}/config`);
+    },
+
     // { Stats: { dodge: { Rank, Total, Primary, Metrics: {orbs, seconds} } } }
     async getGameStats(monsterId) {
         return request("/api/games/stats", { params: { monster_id: monsterId, _: Date.now() } });
     },
 
-    // В объекте api: ЗАМЕНИ getLeaderboard и ДОБАВЬ getLeaderboardHistory
-
-    // period: week|month|year|all, size: full|compact, at: "YYYY-MM-DD" (любая дата внутри нужного периода)
+    // period: day|week|month|year|all, size: full|compact, at: "YYYY-MM-DD" (любая дата внутри нужного периода)
     async getLeaderboard(gameId, { period, metric, monsterId, size, at } = {}) {
         return request(`/api/games/${gameId}/leaderboard`, {
             params: { period, metric, monster_id: monsterId, size, at, _: Date.now() },
         });
     },
 
-    // Чемпион каждого периода. period: week|month|year; year — для week/month
+    // Чемпион каждого периода. period: day|week|month|year; year — для week/month
     async getLeaderboardHistory(gameId, { period, metric, year } = {}) {
         return request(`/api/games/${gameId}/history`, {
             params: { period, metric, year, _: Date.now() },
@@ -284,6 +298,13 @@ export default {
 
     // dashboard
 
+    async saveGameConfig(gameId, config) {
+        return request(`/dashboard/games/${gameId}/config`, {
+            method: "PUT",
+            body: { config },
+        });
+    },
+
     getPrompts() {
         return request("/dashboard/prompts");
     },
@@ -309,7 +330,7 @@ export default {
     },
 
     clearSlot(n) {
-        return request(`/dashboard/prompts/slots/${n}`, {
+        return request(`/dashboard/prompts/${n}`, {
             method: "DELETE",
         });
     },
@@ -320,6 +341,36 @@ export default {
             body: formData,
             timeout: 30000,
         });
+    },
+
+    // access & demo monster
+    async getMe() {
+        return request("/dashboard/me");
+    },
+
+    async getStaff() {
+        return request("/dashboard/staff");
+    },
+
+    async putStaff(email, role) {
+        return request("/dashboard/staff", { method: "PUT", body: { email, role } });
+    },
+
+    async removeStaff(email) {
+        return request(`/dashboard/staff/${encodeURIComponent(email)}`, { method: "DELETE" });
+    },
+
+    // → { Monster: {...} | null }; не-сотрудникам всегда null
+    async getDemoMonster() {
+        return request("/api/demo-monster");
+    },
+
+    async setDemoMonster(monsterId) {
+        return request("/dashboard/demo-monster", { method: "PUT", body: { monster_id: monsterId } });
+    },
+
+    async clearDemoMonster() {
+        return request("/dashboard/demo-monster", { method: "DELETE" });
     },
 
     async getExperiments(page = 1, filters = {}) {

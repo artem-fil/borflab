@@ -42,7 +42,10 @@ func NewRouter(mddlwr *Middleware, api *api) *Router {
 	router.Handle("POST", "/api/create-payment", mddlwr.RequireAuth(api.CreatePayment))
 	router.Handle("PUT", "/api/purchases/:id", mddlwr.RequireAuth(api.OpenPurchase))
 
+	router.Handle("GET", "/api/demo-monster", mddlwr.RequireAuth(api.GetDemoMonster))
+
 	router.Handle("GET", "/api/games", mddlwr.RequireAuth(api.GetGames))
+	router.Handle("GET", "/api/games/:game/config", mddlwr.RequireAuth(api.GetGameConfig))
 	router.Handle("GET", "/api/games/stats", mddlwr.RequireAuth(api.GetGameStats))
 	router.Handle("GET", "/api/games/:game/leaderboard", mddlwr.RequireAuth(api.GetLeaderboard))
 	router.Handle("POST", "/api/games/:game/sessions", mddlwr.RequireAuth(api.StartGameSession))
@@ -60,13 +63,23 @@ func NewRouter(mddlwr *Middleware, api *api) *Router {
 	router.Handle("POST", "/api/stripe-webhook", api.StripeWebhook)
 
 	// dashboard
-	router.Handle("GET", "/dashboard/prompts", mddlwr.RequireAdmin(api.GetAdminPrompts))
+
+	// viewer: только чтение. admin: всё остальное.
+	router.Handle("GET", "/dashboard/me", mddlwr.RequireViewer(api.GetMe))
+	router.Handle("GET", "/dashboard/staff", mddlwr.RequireAdmin(api.GetStaff))
+	router.Handle("PUT", "/dashboard/staff", mddlwr.RequireAdmin(api.PutStaff))
+	router.Handle("DELETE", "/dashboard/staff/:email", mddlwr.RequireAdmin(api.DeleteStaff))
+	router.Handle("PUT", "/dashboard/demo-monster", mddlwr.RequireAdmin(api.SetDemoMonster))
+	router.Handle("DELETE", "/dashboard/demo-monster", mddlwr.RequireAdmin(api.ClearDemoMonster))
+
+	router.Handle("PUT", "/dashboard/games/:game/config", mddlwr.RequireAdmin(api.SaveGameConfig))
+	router.Handle("GET", "/dashboard/prompts", mddlwr.RequireViewer(api.GetAdminPrompts))
 	router.Handle("PUT", "/dashboard/prompts/active", mddlwr.RequireAdmin(api.SaveActivePrompt))
 	router.Handle("PUT", "/dashboard/prompts/:n", mddlwr.RequireAdmin(api.SavePrompt))
 	router.Handle("POST", "/dashboard/prompts/:n/activate", mddlwr.RequireAdmin(api.ActivatePrompt))
 	router.Handle("DELETE", "/dashboard/prompts/:n", mddlwr.RequireAdmin(api.ClearPrompt))
 	router.Handle("POST", "/dashboard/generate", mddlwr.RequireAdmin(api.GenerateTest))
-	router.Handle("GET", "/dashboard/experiments", mddlwr.RequireAdmin(api.GetAdminExperiments))
+	router.Handle("GET", "/dashboard/experiments", mddlwr.RequireViewer(api.GetAdminExperiments))
 
 	return router
 }
@@ -79,6 +92,8 @@ func (r *Router) Handle(method, pattern string, handler HandlerFunc) {
 		h = handler
 	case func(http.ResponseWriter, *http.Request):
 		h = http.HandlerFunc(handler)
+	default:
+		panic(fmt.Sprintf("router: unsupported handler type %T for %s %s", handler, method, pattern))
 	}
 
 	segments := strings.Split(strings.Trim(pattern, "/"), "/")

@@ -1,6 +1,7 @@
 import { useIdentityToken, useLogin, usePrivy } from "@privy-io/react-auth";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
+import AdminLogin from "@components/AdminLogin";
 import NavMenu from "@components/NavMenu";
 import Splash from "@components/Splash";
 import Counter from "@screens/Counter";
@@ -18,11 +19,21 @@ import Shop from "@screens/Shop";
 import Signup from "@screens/Signup";
 import Storage from "@screens/Storage";
 import Swapomat from "@screens/Swapomat";
+import AdminAccess from "@screens/admin/AdminAccess";
+import AdminBalance from "@screens/admin/AdminBalance";
+import AdminShell from "@screens/admin/AdminShell";
 import Welcome from "@screens/Welcome";
 import { useEffect, useState } from "react";
 
 import api from "./api";
+import { gamesPath } from "./routes";
 import store from "./store";
+
+// /play/:gameId без монстра → каталог игр с открытым диалогом выбора
+function PlayRedirect() {
+    const { gameId } = useParams();
+    return <Navigate to={gamesPath({ pick: gameId })} replace />;
+}
 
 export default function App() {
     const { ready, authenticated, logout } = usePrivy();
@@ -111,14 +122,14 @@ export default function App() {
         "/shop": "bg-[#ddcfb7]",
         "/storage": "bg-black",
         "/games": "bg-[#ddcfb7]",
-        "/dashboard": "bg-gray-900",
         "/leaderboard": "bg-[#ddcfb7]",
     };
-    const isDashboard = location.pathname === "/dashboard" || location.pathname === "/gallery";
+    // админка: без сплэша, со своим экраном входа (виджет Privy открывается кнопкой)
+    const isAdmin = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
 
-    const bgClass = bgMap[location.pathname] ?? "bg-app";
+    const bgClass = isAdmin ? "bg-gray-950" : (bgMap[location.pathname] ?? "bg-app");
 
-    if (!ready && isDashboard) {
+    if (!ready && isAdmin) {
         return (
             <div className="flex items-center justify-center w-screen h-screen bg-gray-950 text-gray-500 text-sm">
                 loading...
@@ -126,7 +137,7 @@ export default function App() {
         );
     }
 
-    if (showSplash && !isDashboard) {
+    if (showSplash && !isAdmin) {
         return (
             <div
                 className={`flex flex-col bg-cover bg-bottom bg-no-repeat relative w-screen h-screen overflow-hidden font-plex py-6 bg-app 
@@ -137,12 +148,16 @@ export default function App() {
         );
     }
     if (!authenticated || !identityToken) {
-        if (isDashboard) {
-            return (
-                <div className="flex items-center justify-center w-screen h-screen bg-gray-950 text-gray-500 text-sm">
-                    loading...
-                </div>
-            );
+        if (isAdmin) {
+            if (authenticated) {
+                // вошёл, но identity token ещё не пришёл
+                return (
+                    <div className="flex items-center justify-center w-screen h-screen bg-gray-950 text-gray-500 text-sm">
+                        loading...
+                    </div>
+                );
+            }
+            return <AdminLogin login={login} />;
         }
         return (
             <div
@@ -164,7 +179,6 @@ export default function App() {
         >
             <Routes location={displayLocation}>
                 <Route path="/" element={<Home />} />
-                <Route path="/signup" element={<Signup />} />
                 <Route path="/lab" element={<Lab />} />
                 <Route path="/library" element={<Library />} />
                 <Route path="/profile" element={<Profile />} />
@@ -175,13 +189,19 @@ export default function App() {
                 <Route path="/policy" element={<Policy />} />
                 <Route path="/games" element={<Games />} />
                 <Route path="leaderboard" element={<Leaderboard />} />
-                <Route path="/play/:gameId" element={<Play />} />
+                <Route path="/play/:gameId/:monsterId" element={<Play />} />
+                <Route path="/play/:gameId" element={<PlayRedirect />} />
+                <Route path="/admin" element={<AdminShell />}>
+                    <Route index element={<Dashboard />} />
+                    <Route path="gallery" element={<Gallery />} />
+                    <Route path="balance" element={<AdminBalance />} />
+                    <Route path="access" element={<AdminAccess />} />
+                </Route>
+                <Route path="/gallery" element={<Navigate to="/admin/gallery" replace />} />
                 <Route path="*" element={<Welcome />} />
-                <Route path="/admin" element={<Dashboard />} />
-                <Route path="/gallery" element={<Gallery />} />
             </Routes>
             {location.pathname !== "/welcome" &&
-                location.pathname !== "/dashboard" &&
+                !isAdmin &&
                 !location.pathname.startsWith("/play/") &&
                 authenticated && <NavMenu />}
         </div>

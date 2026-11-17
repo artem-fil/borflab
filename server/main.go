@@ -44,7 +44,8 @@ func main() {
 	LoadActivePrompt(ctx, db)
 
 	telegram := NewTelegram(cfg.Telegram, cfg.Environment)
-	mddlwr := NewMiddleware(cfg.Privy)
+	staff := NewStaffStore(db)
+	mddlwr := NewMiddleware(cfg.Privy, staff)
 	rpcClient := rpc.New(rpc.DevNet.RPC)
 
 	// SSE agent
@@ -56,7 +57,7 @@ func main() {
 	go solanaAgent.Start(solanaAgentCtx)
 
 	r2 := NewR2Client(cfg.R2)
-	api := NewApi(cfg, db, r2, telegram, rpcClient, sseAgent)
+	api := NewApi(cfg, db, r2, telegram, rpcClient, sseAgent, staff)
 	mux := NewRouter(mddlwr, api)
 
 	server := &http.Server{

@@ -414,33 +414,9 @@ from monsters where user_id = $1 order by %s limit $2 offset $3;`, sortOrder),
 	return monsters, total, rows.Err()
 }
 
-func (db *DB) SelectMonster(ctx context.Context, mintAddress string, userId string) (Monster, error) {
-	var m Monster
-	err := db.Conn.QueryRowContext(ctx, `
-select
-	id, user_id, experiment_id,
-	mint_address, owner_address, stone_mint_address, card_state_address,
-	name, height, weight, species, lore,
-	movement_class, behaviour, personality, abilities, habitat,
-	biome, rarity, stone,
-	metadata_uri, image_cid,
-	input_url, image_url, thumb_url,
-	sprite_hit_url, sprite_walk_url, sprite_idle_url, sprite_avatar_url, sprite_status,
-	serial_number, serial_stone, serial_biome, generation, status,
-	signature, slot, minted, created
-from monsters where id = $1 and user_id = $2;`, mintAddress, userId).Scan(
-		&m.Id, &m.UserId, &m.ExperimentId,
-		&m.MintAddress, &m.OwnerAddress, &m.StoneMintAddress, &m.CardStateAddress,
-		&m.Name, &m.Height, &m.Weight, &m.Species, &m.Lore,
-		&m.MovementClass, &m.Behaviour, &m.Personality, &m.Abilities, &m.Habitat,
-		&m.Biome, &m.Rarity, &m.Stone,
-		&m.MetadataUri, &m.ImageCid,
-		&m.InputUrl, &m.ImageUrl, &m.ThumbUrl,
-		&m.SpriteHitUrl, &m.SpriteWalkUrl, &m.SpriteIdleUrl, &m.SpriteAvatarUrl, &m.SpriteStatus,
-		&m.SerialNumber, &m.SerialStone, &m.SerialBiome, &m.Generation, &m.Status,
-		&m.Signature, &m.Slot, &m.Minted, &m.Created,
-	)
-	return m, err
+// SelectMonster — монстр владельца по id (id приходит строкой из URL/формы).
+func (db *DB) SelectMonster(ctx context.Context, id string, userId string) (Monster, error) {
+	return scanMonsterFull(db.Conn.QueryRowContext(ctx, monsterSelect+`where id = $1 and user_id = $2`, id, userId))
 }
 
 func (db *DB) SelectMonsterById(ctx context.Context, id int) (*Monster, error) {
@@ -1252,6 +1228,46 @@ type LBResult struct {
 
 // ───────────────────────── сессии ─────────────────────────
 
+func (db *DB) GetGameConfig(ctx context.Context, gameID string) ([]byte, bool, error) {
+	var raw []byte
+
+	err := db.Conn.QueryRowContext(ctx, `
+        SELECT config
+        FROM game_configs
+        WHERE game_id = $1
+    `, gameID).Scan(&raw)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to get game config: %w", err)
+	}
+
+	return raw, true, nil
+}
+
+func (db *DB) UpsertGameConfig(ctx context.Context, gameID string, cfg DodgeConfig) error {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("failed to marshal game config: %w", err)
+	}
+
+	_, err = db.Conn.ExecContext(ctx, `
+        INSERT INTO game_configs (game_id, config)
+        VALUES ($1, $2::jsonb)
+        ON CONFLICT (game_id) DO UPDATE SET
+            config = EXCLUDED.config,
+            updated_at = now()
+    `, gameID, raw)
+
+	if err != nil {
+		return fmt.Errorf("failed to save game config: %w", err)
+	}
+
+	return nil
+}
+
 func (db *DB) OwnsMonster(ctx context.Context, userID string, monsterID int) (bool, error) {
 	var ok bool
 	err := db.Conn.QueryRowContext(ctx,
@@ -1268,37 +1284,81 @@ func (db *DB) CountRecentSessions(ctx context.Context, userID string, since time
 	return n, err
 }
 
-func (db *DB) CreateGameSession(ctx context.Context, gameID, userID string, monsterID int, seed int32) (string, error) {
+func (db *DB) CreateGameSession(
+	ctx context.Context,
+	gameID, userID string,
+	monsterID int,
+	seed int32,
+	cfg DodgeConfig,
+) (string, error) {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal session config: %w", err)
+	}
+
 	var id string
-	err := db.Conn.QueryRowContext(ctx, `
-		INSERT INTO game_sessions (game_id, user_id, monster_id, seed)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id::text`,
-		gameID, userID, monsterID, seed).Scan(&id)
+	err = db.Conn.QueryRowContext(ctx, `
+        INSERT INTO game_sessions (
+            game_id,
+            user_id,
+            monster_id,
+            seed,
+            config
+        )
+        VALUES ($1, $2, $3, $4, $5::jsonb)
+        RETURNING id::text
+    `, gameID, userID, monsterID, seed, raw).Scan(&id)
+
 	if err != nil {
 		return "", fmt.Errorf("failed to create game session: %w", err)
 	}
+
 	return id, nil
 }
 
 type ClaimedSession struct {
 	MonsterId int
 	Elapsed   float64
+	Config    DodgeConfig
 }
 
-func (db *DB) ClaimGameSession(ctx context.Context, id, userID, gameID string) (*ClaimedSession, error) {
+func (db *DB) ClaimGameSession(
+	ctx context.Context,
+	id, userID, gameID string,
+) (*ClaimedSession, error) {
 	var s ClaimedSession
+	var raw []byte
+
 	err := db.Conn.QueryRowContext(ctx, `
-		UPDATE game_sessions SET finished_at = now()
-		WHERE id = $1::uuid AND user_id = $2 AND game_id = $3 AND finished_at IS NULL
-		RETURNING monster_id, EXTRACT(EPOCH FROM (now() - started_at))::float8`,
-		id, userID, gameID).Scan(&s.MonsterId, &s.Elapsed)
+        UPDATE game_sessions
+        SET finished_at = now()
+        WHERE id = $1::uuid
+          AND user_id = $2
+          AND game_id = $3
+          AND finished_at IS NULL
+        RETURNING
+            monster_id,
+            EXTRACT(EPOCH FROM (now() - started_at))::float8,
+            config
+    `, id, userID, gameID).Scan(
+		&s.MonsterId,
+		&s.Elapsed,
+		&raw,
+	)
+
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to claim game session: %w", err)
 	}
+
+	cfg, err := DecodeDodgeConfig(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid session config: %w", err)
+	}
+
+	s.Config = cfg
 	return &s, nil
 }
 
@@ -1483,7 +1543,7 @@ func (db *DB) RunYears(ctx context.Context, gameID string) ([]int, error) {
 	return years, rows.Err()
 }
 
-// Чемпион каждого периода (week|month|year), чей СТАРТ попадает в [from, to).
+// Чемпион каждого периода (day|week|month|year), чей СТАРТ попадает в [from, to).
 // Забеги берём с запасом ±7 дней: неделя на стыке годов считается целиком и
 // относится к тому году, в котором стартовала.
 // unit подставляется в SQL — только из белого списка (см. хендлер).

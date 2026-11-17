@@ -13,6 +13,7 @@ import iconStorage from "@images/icon-storage.png";
 const NAV_ITEMS = [
     { path: "/", label: "HOME", icon: iconHome, iconActive: iconHomeActive },
     { path: "/lab", label: "LAB", icon: iconLab, iconActive: iconLabActive },
+    { path: "/games", label: "GAMES", icon: iconLab, iconActive: iconLabActive },
     { path: "/library", label: "LIBRARY", icon: iconLibrary, iconActive: iconLibraryActive },
     { path: "/storage", label: "STONES", icon: iconStorage, iconActive: iconStorageActive },
 ];

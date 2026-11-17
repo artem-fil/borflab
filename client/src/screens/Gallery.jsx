@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import AdminHeader from "@components/AdminHeader";
 import api from "../api.js";
 import { BIOMES, RARITIES, STONES } from "../config.js";
 
@@ -185,7 +185,6 @@ export function ComparisonView({ experiments, onClose }) {
 }
 
 export default function Gallery() {
-    const navigate = useNavigate();
 
     // filters
     const [onlyTest, setOnlyTest] = useState(true);
@@ -250,20 +249,7 @@ export default function Gallery() {
 
     return (
         <div className="min-h-screen bg-gray-950 text-gray-100">
-            {/* header */}
-            <div className="px-4 py-2 border-b border-gray-800 flex items-center">
-                <h1 className="text-sm font-bold text-gray-400 tracking-widest shrink-0">BORFLAB DASHBOARD</h1>
-                <nav className="flex-1 flex justify-center gap-1">
-                    <button
-                        onClick={() => navigate("/dashboard")}
-                        className="text-xs px-3 py-1 rounded text-gray-500 hover:bg-gray-800 hover:text-gray-200 transition-colors"
-                    >
-                        playground
-                    </button>
-                    <span className="text-xs px-3 py-1 rounded bg-gray-800 text-gray-200 font-medium">gallery</span>
-                </nav>
-                <div className="shrink-0 w-32" />
-            </div>
+            <AdminHeader />
 
             <div className="flex h-[calc(100vh-49px)]">
                 {/* filters sidebar */}

@@ -1,46 +1,79 @@
+import MonsterPicker from "@components/MonsterPicker";
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import api from "../api"; // как в остальных файлах
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import api from "../api";
 import { GAMES } from "../config.js";
+import { playPath } from "../routes";
 
+/**
+ * Каталог игр. Состояние живёт в URL:
+ *   /games                    — монстр не выбран, клик по игре открывает диалог
+ *   /games?monster=12         — клик по игре сразу ведёт на /play/:game/12
+ *   /games?pick=dodge         — открыть диалог выбора монстра для dodge (сюда редиректит /play/dodge)
+ */
 export default function Games() {
     const navigate = useNavigate();
     const location = useLocation();
-    const monster = location.state?.monster;
-    const [stats, setStats] = useState(null);
+    const [params, setParams] = useSearchParams();
 
+    const monsterId = Number(params.get("monster")) || null;
+    const pickId = params.get("pick");
+
+    const [monster, setMonster] = useState(null);
+    const [stats, setStats] = useState(null);
+    const [picking, setPicking] = useState(() => (GAMES[pickId]?.active ? pickId : null));
+
+    const dropParam = (name) =>
+        setParams(
+            (p) => {
+                p.delete(name);
+                return p;
+            },
+            { replace: true },
+        );
+
+    // имя монстра для шапки; если монстра нет/чужой — молча работаем как «без монстра»
     useEffect(() => {
-        if (!monster) return;
+        if (!monsterId) {
+            setMonster(null);
+            setStats(null);
+            return;
+        }
         let off = false;
-        api.getGameStats(monster.Id)
+        api.getMonster(monsterId)
+            .then((r) => !off && setMonster(r.Monster))
+            .catch(() => {
+                if (off) return;
+                setMonster(null);
+                dropParam("monster");
+            });
+        api.getGameStats(monsterId)
             .then((r) => !off && setStats(r.Stats))
             .catch(() => {});
         return () => {
             off = true;
         };
-    }, [monster]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [monsterId]);
 
-    useEffect(() => {
-        if (!monster) {
-            navigate("/library", { replace: true });
-        }
-    }, [monster, navigate]);
-
-    if (!monster) {
-        return null;
-    }
+    const closePicker = () => {
+        setPicking(null);
+        if (pickId) dropParam("pick");
+    };
 
     const handleSelectGame = (game) => {
         if (!game.active) return;
-
-        navigate(`/play/${game.id}`, { state: { monster } });
+        if (monsterId) navigate(playPath(game.id, monsterId));
+        else setPicking(game.id);
     };
+
+    const goBack = () => (location.key !== "default" ? navigate(-1) : navigate("/library", { replace: true }));
 
     return (
         <div className="flex-grow flex flex-col items-center min-h-0 overflow-hidden">
             <div className="w-full flex items-center gap-3 px-4 py-4">
                 <button
-                    onClick={() => navigate(-1)}
+                    onClick={goBack}
                     className="w-6 h-6 p-0 bg-transparent border-none text-white text-xl leading-none"
                     aria-label="back"
                 >
@@ -48,7 +81,7 @@ export default function Games() {
                 </button>
                 <div className="flex flex-col">
                     <h2 className="text-white font-bold text-xl">Choose a game</h2>
-                    <span className="text-xs">Playing as {monster.Name}</span>
+                    {monster && <span className="text-xs">Playing as {monster.Name}</span>}
                 </div>
             </div>
 
@@ -64,7 +97,6 @@ export default function Games() {
                                     : "border-gray-500 cursor-not-allowed"
                             }`}
                         >
-                            {/* Картинка */}
                             {game.image ? (
                                 <img
                                     src={game.image}
@@ -80,42 +112,51 @@ export default function Games() {
                                 </div>
                             )}
 
-                            {/* Затемнённый градиент снизу */}
                             <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/85 via-black/50 to-transparent pointer-events-none" />
 
-                            {/* Нижняя панель: теглайн + достижения */}
                             <div className="absolute inset-x-0 bottom-0 p-3 flex items-end justify-between gap-3">
                                 <span className="text-white text-xs leading-tight font-medium drop-shadow flex-1">
                                     {game.active ? game.description : "Coming soon"}
                                 </span>
 
-                                {game.active &&
-                                    (() => {
-                                        const s = stats?.[game.id];
-                                        return (
-                                            <div className="flex items-center gap-1.5 shrink-0">
-                                                <button
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        navigate("/leaderboard", {
-                                                            state: { gameId: game.id, monsterId: monster.Id },
-                                                        });
-                                                    }}
-                                                    className="flex items-center gap-1 rounded-full bg-black/50 backdrop-blur-sm px-2 py-1 text-white text-xs font-bold"
-                                                >
-                                                    🏆 {s ? `#${s.Rank}` : "—"}
-                                                </button>
-                                                <span className="flex items-center gap-1 rounded-full bg-black/50 backdrop-blur-sm px-2 py-1 text-white text-xs font-bold">
-                                                    ⭐ {s ? Number(s.Metrics[s.Primary]).toLocaleString("en-US") : "—"}
-                                                </span>
-                                            </div>
-                                        );
-                                    })()}
+                                {game.active && monsterId && (
+                                    <GameBadges
+                                        stats={stats?.[id]}
+                                        onLeaderboard={(e) => {
+                                            e.stopPropagation();
+                                            navigate("/leaderboard", { state: { gameId: id, monsterId } });
+                                        }}
+                                    />
+                                )}
                             </div>
                         </div>
                     ))}
                 </div>
             </div>
+
+            {picking && (
+                <MonsterPicker
+                    title={`Play ${GAMES[picking].name} as…`}
+                    onClose={closePicker}
+                    onPick={(m) => navigate(playPath(picking, m.Id))}
+                />
+            )}
+        </div>
+    );
+}
+
+function GameBadges({ stats: s, onLeaderboard }) {
+    return (
+        <div className="flex items-center gap-1.5 shrink-0">
+            <button
+                onClick={onLeaderboard}
+                className="flex items-center gap-1 rounded-full bg-black/50 backdrop-blur-sm px-2 py-1 text-white text-xs font-bold"
+            >
+                🏆 {s ? `#${s.Rank}` : "—"}
+            </button>
+            <span className="flex items-center gap-1 rounded-full bg-black/50 backdrop-blur-sm px-2 py-1 text-white text-xs font-bold">
+                ⭐ {s ? Number(s.Metrics[s.Primary]).toLocaleString("en-US") : "—"}
+            </span>
         </div>
     );
 }

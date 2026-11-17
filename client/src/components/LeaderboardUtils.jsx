@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import api from "../api";
 
 export const PERIODS = [
+    { id: "day", label: "today" },
     { id: "week", label: "week" },
     { id: "month", label: "month" },
     { id: "year", label: "year" },

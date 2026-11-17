@@ -1,6 +1,7 @@
 package main // ← поправь на свой package
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
@@ -33,20 +34,21 @@ type MetricDef struct {
 type GameDef struct {
 	Id      string
 	Name    string
-	Metrics []MetricDef // [0] — метрика по умолчанию; остальные — тай-брейки в заданном порядке
+	Metrics []MetricDef
 
-	validate func(m map[string]float64, elapsed float64) error // не сериализуется
+	validate       func(m map[string]float64, elapsed float64) error
+	validateConfig func(m map[string]float64, elapsed float64, cfg DodgeConfig) error
 }
 
 var gameList = []*GameDef{
 	{
-		Id:   "dodge", // должен совпадать с id в клиентском GAMES (/play/:gameId)
+		Id:   "dodge",
 		Name: "Dodge",
 		Metrics: []MetricDef{
 			{Key: "orbs", Label: "Orbs dodged", Unit: "count", Desc: true},
 			{Key: "seconds", Label: "Survival time", Unit: "seconds", Desc: true},
 		},
-		validate: validateDodge,
+		validateConfig: validateDodge,
 	},
 }
 
@@ -68,25 +70,14 @@ func (g *GameDef) metric(key string) *MetricDef {
 }
 
 // ───────────────────────── античит: Dodge ─────────────────────────
-// Зеркало GAME из клиентского движка. Меняешь GAME — меняй и здесь.
-const (
-	dStartDelay = 1.0
-	dRamp       = 110.0
-	dTravelA    = 2.1
-	dTravelB    = 0.9
-	dIntA       = 1.2
-	dIntB       = 0.45
-	dMinInt     = 0.4
-	dJitter     = 0.2
-	dPairStart  = 0.2
-	dPairMax    = 0.4
-	dHitGrace   = 0.07
-)
+// Считает по конфигу, с которым была открыта сессия (он сохранён в game_sessions.config),
+// поэтому смена баланса в админке не ломает уже идущие забеги.
+// Должен повторять логику спавна в клиентском движке (engine.js).
 
 func lerpf(a, b, t float64) float64 { return a + (b-a)*t }
 
-func dodgeDiff(t float64) float64 {
-	x := math.Min(1, math.Max(0, t/dRamp))
+func dodgeDiff(t float64, cfg DodgeConfig) float64 {
+	x := math.Min(1, math.Max(0, t/cfg.RampSeconds))
 	return 1 - (1-x)*(1-x)
 }
 
@@ -94,34 +85,163 @@ func dodgeDiff(t float64) float64 {
 // События спавна идут не чаще минимального интервала; орб засчитывается не раньше
 // spawn+travel+hitGrace. Парные орбы случайны (вероятность p по сложности),
 // поэтому для них берём матожидание + 5σ — честный игрок не упрётся в потолок.
-func dodgeMaxOrbs(sec float64) int {
+func dodgeMaxOrbs(sec float64, cfg DodgeConfig) int {
 	events, expPairs, variance := 0.0, 0.0, 0.0
-	t := dStartDelay
+	t := cfg.StartDelay
 	for {
-		d := dodgeDiff(t)
-		travel := lerpf(dTravelA, dTravelB, d)
-		if t+travel+dHitGrace > sec+0.1 {
+		d := dodgeDiff(t, cfg)
+		travel := lerpf(cfg.Travel[0], cfg.Travel[1], d)
+		if t+travel+cfg.HitGrace > sec+0.1 {
 			break
 		}
-		p := math.Max(0, d-dPairStart) * (dPairMax / (1 - dPairStart))
+		p := math.Max(0, d-cfg.PairStart) * (cfg.PairMaxChance / (1 - cfg.PairStart))
 		events++
 		expPairs += p
 		variance += p * (1 - p)
-		t += math.Max(dMinInt, lerpf(dIntA, dIntB, d)*(1-dJitter))
+		t += math.Max(cfg.MinInterval, lerpf(cfg.Interval[0], cfg.Interval[1], d)*(1-cfg.Jitter))
 	}
 	return int(math.Ceil(events + expPairs + 5*math.Sqrt(variance) + 2))
 }
 
-func validateDodge(m map[string]float64, elapsed float64) error {
+func validateDodge(m map[string]float64, elapsed float64, cfg DodgeConfig) error {
 	orbs, sec := m["orbs"], m["seconds"]
-	// игровое время не может превышать реальное (dt в движке только режется сверху)
+	// игровое время не может превышать реальное (dt в движке только режется сверху);
+	// эта проверка же ограничивает число итераций цикла в dodgeMaxOrbs
 	if sec > elapsed+1.0 {
 		return errors.New("run is longer than the session")
 	}
-	if int(orbs) > dodgeMaxOrbs(sec) {
+	if int(orbs) > dodgeMaxOrbs(sec, cfg) {
 		return errors.New("score is not plausible")
 	}
 	return nil
+}
+
+type DodgeConfig struct {
+	StartDelay    float64    `json:"startDelay"`
+	RampSeconds   float64    `json:"rampSeconds"`
+	Travel        [2]float64 `json:"travel"`
+	Interval      [2]float64 `json:"interval"`
+	MinInterval   float64    `json:"minInterval"`
+	Jitter        float64    `json:"jitter"`
+	PairStart     float64    `json:"pairStart"`
+	PairMaxChance float64    `json:"pairMaxChance"`
+	SafeWindow    float64    `json:"safeWindow"`
+	HitGrace      float64    `json:"hitGrace"`
+	MoveEase      float64    `json:"moveEase"`
+	DyingSeconds  float64    `json:"dyingSeconds"`
+	MaxDt         float64    `json:"maxDt"`
+}
+
+func DefaultDodgeConfig() DodgeConfig {
+	return DodgeConfig{
+		StartDelay:    1.0,
+		RampSeconds:   110,
+		Travel:        [2]float64{2.1, 0.9},
+		Interval:      [2]float64{1.2, 0.45},
+		MinInterval:   0.4,
+		Jitter:        0.2,
+		PairStart:     0.2,
+		PairMaxChance: 0.4,
+		SafeWindow:    0.7,
+		HitGrace:      0.07,
+		MoveEase:      24,
+		DyingSeconds:  1.1,
+		MaxDt:         0.05,
+	}
+}
+
+func (c DodgeConfig) Validate() error {
+	finite := func(v float64) bool {
+		return !math.IsNaN(v) && !math.IsInf(v, 0)
+	}
+
+	positive := func(name string, v, max float64) error {
+		if !finite(v) || v <= 0 || v > max {
+			return fmt.Errorf("%s must be > 0 and <= %v", name, max)
+		}
+		return nil
+	}
+
+	if err := positive("startDelay", c.StartDelay, 10); err != nil {
+		return err
+	}
+	if err := positive("rampSeconds", c.RampSeconds, 600); err != nil {
+		return err
+	}
+	if err := positive("travel[0]", c.Travel[0], 10); err != nil {
+		return err
+	}
+	if err := positive("travel[1]", c.Travel[1], 10); err != nil {
+		return err
+	}
+	if c.Travel[0] < c.Travel[1] {
+		return fmt.Errorf("travel[0] must be >= travel[1]")
+	}
+
+	if err := positive("interval[0]", c.Interval[0], 10); err != nil {
+		return err
+	}
+	if err := positive("interval[1]", c.Interval[1], 10); err != nil {
+		return err
+	}
+	if c.Interval[0] < c.Interval[1] {
+		return fmt.Errorf("interval[0] must be >= interval[1]")
+	}
+
+	if err := positive("minInterval", c.MinInterval, 10); err != nil {
+		return err
+	}
+	if c.MinInterval > c.Interval[1] {
+		return fmt.Errorf("minInterval must be <= interval[1]")
+	}
+
+	if !finite(c.Jitter) || c.Jitter < 0 || c.Jitter > 0.5 {
+		return fmt.Errorf("jitter must be between 0 and 0.5")
+	}
+	if !finite(c.PairStart) || c.PairStart < 0 || c.PairStart >= 1 {
+		return fmt.Errorf("pairStart must be in [0, 1)")
+	}
+	if !finite(c.PairMaxChance) || c.PairMaxChance < 0 || c.PairMaxChance > 1 {
+		return fmt.Errorf("pairMaxChance must be in [0, 1]")
+	}
+	if err := positive("safeWindow", c.SafeWindow, 10); err != nil {
+		return err
+	}
+	if !finite(c.HitGrace) || c.HitGrace < 0 || c.HitGrace > 1 {
+		return fmt.Errorf("hitGrace must be between 0 and 1")
+	}
+	if err := positive("moveEase", c.MoveEase, 100); err != nil {
+		return err
+	}
+	if err := positive("dyingSeconds", c.DyingSeconds, 10); err != nil {
+		return err
+	}
+	if err := positive("maxDt", c.MaxDt, 0.1); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func DecodeDodgeConfig(raw []byte) (DodgeConfig, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return DodgeConfig{}, fmt.Errorf("dodge config is missing")
+	}
+
+	var cfg DodgeConfig
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&cfg); err != nil {
+		return DodgeConfig{}, fmt.Errorf("invalid dodge config: %w", err)
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return DodgeConfig{}, err
+	}
+
+	return cfg, nil
 }
 
 // ───────────────────────── хелперы ─────────────────────────
@@ -190,13 +310,23 @@ func (a *api) StartGameSession(w *Responder, r *http.Request) {
 		return
 	}
 
-	owns, err := a.db.OwnsMonster(ctx, claims.Id, req.MonsterId)
+	role, err := a.staff.RoleOfClaims(ctx, claims)
+	if err != nil {
+		a.InternalError(w, err)
+		return
+	}
+	// играть можно своим монстром, а сотрудникам — ещё и демо-монстром
+	found, ready, err := a.db.MonsterPlayState(ctx, claims.Id, req.MonsterId, role.IsStaff())
 	if err != nil {
 		a.DbError(w, err)
 		return
 	}
-	if !owns {
-		w.SendForbidden("not your monster")
+	if !found {
+		w.SendNotFound("monster not found")
+		return
+	}
+	if !ready {
+		w.sendError(http.StatusConflict, "monster is not ready yet")
 		return
 	}
 
@@ -217,7 +347,35 @@ func (a *api) StartGameSession(w *Responder, r *http.Request) {
 	}
 	seed := int32(binary.BigEndian.Uint32(b[:]) & 0x7fffffff)
 
-	id, err := a.db.CreateGameSession(ctx, game.Id, claims.Id, req.MonsterId, seed)
+	var dodgeConfig DodgeConfig
+
+	if game.Id == "dodge" {
+		raw, exists, err := a.db.GetGameConfig(r.Context(), game.Id)
+		if err != nil {
+			w.SendInternalError()
+			return
+		}
+
+		if !exists {
+			w.SendInternalError()
+			return
+		}
+
+		dodgeConfig, err = DecodeDodgeConfig(raw)
+		if err != nil {
+			w.SendInternalError()
+			return
+		}
+	}
+
+	id, err := a.db.CreateGameSession(
+		ctx,
+		game.Id,
+		claims.Id,
+		req.MonsterId,
+		seed,
+		dodgeConfig,
+	)
 	if err != nil {
 		a.DbError(w, err)
 		return
@@ -225,7 +383,8 @@ func (a *api) StartGameSession(w *Responder, r *http.Request) {
 	w.SendCreated(struct {
 		SessionId string
 		Seed      int32
-	}{id, seed})
+		Config    DodgeConfig
+	}{id, seed, dodgeConfig})
 }
 
 // POST /api/games/:game/sessions/:id/finish   {metrics:{...}, moves:[[t,dir],...]}
@@ -269,8 +428,22 @@ func (a *api) FinishGameSession(w *Responder, r *http.Request) {
 		w.SendBadRequest(err.Error())
 		return
 	}
-	if err := game.validate(req.Metrics, sess.Elapsed); err != nil {
-		w.SendBadRequest(err.Error())
+	var validationErr error
+
+	if game.validateConfig != nil {
+		validationErr = game.validateConfig(
+			req.Metrics,
+			sess.Elapsed,
+			sess.Config,
+		)
+	} else if game.validate != nil {
+		validationErr = game.validate(req.Metrics, sess.Elapsed)
+	} else {
+		validationErr = fmt.Errorf("game validator is not configured")
+	}
+
+	if validationErr != nil {
+		w.SendBadRequest(validationErr.Error())
 		return
 	}
 
@@ -321,13 +494,18 @@ func (a *api) GetGameStats(w *Responder, r *http.Request) {
 		w.SendBadRequest("monster_id is required")
 		return
 	}
-	owns, err := a.db.OwnsMonster(ctx, claims.Id, monsterId)
+	role, err := a.staff.RoleOfClaims(ctx, claims)
+	if err != nil {
+		a.InternalError(w, err)
+		return
+	}
+	found, _, err := a.db.MonsterPlayState(ctx, claims.Id, monsterId, role.IsStaff())
 	if err != nil {
 		a.DbError(w, err)
 		return
 	}
-	if !owns {
-		w.SendForbidden("not your monster")
+	if !found {
+		w.SendNotFound("monster not found")
 		return
 	}
 
@@ -360,6 +538,13 @@ var farFuture = time.Date(3000, 1, 1, 0, 0, 0, 0, time.UTC)
 func periodBounds(period string, at time.Time) (start, end time.Time, ok bool) {
 	at = at.UTC()
 	switch period {
+	case "day":
+		start = time.Date(
+			at.Year(), at.Month(), at.Day(),
+			0, 0, 0, 0,
+			time.UTC,
+		)
+		end = start.AddDate(0, 0, 1)
 	case "week":
 		off := (int(at.Weekday()) + 6) % 7 // понедельник = 0
 		start = time.Date(at.Year(), at.Month(), at.Day()-off, 0, 0, 0, 0, time.UTC)
@@ -465,7 +650,7 @@ func (a *api) GetLeaderboard(w *Responder, r *http.Request) {
 	}{game.Id, period, metric, start, endPtr, current, hasPrev, res.Total, res.MyRank, res.Rows})
 }
 
-// GET /api/games/:game/history?period=week|month|year&metric=&year=2024
+// GET /api/games/:game/history?period=day|week|month|year&metric=&year=2024
 // Чемпион каждого периода. Для period=year параметр year игнорируется (отдаются все годы).
 func (a *api) GetLeaderboardHistory(w *Responder, r *http.Request) {
 	noCache(w)
@@ -479,8 +664,8 @@ func (a *api) GetLeaderboardHistory(w *Responder, r *http.Request) {
 	q := r.URL.Query()
 
 	period := q.Get("period")
-	if period != "week" && period != "month" && period != "year" {
-		w.SendBadRequest("period must be week, month or year")
+	if period != "day" && period != "week" && period != "month" && period != "year" {
+		w.SendBadRequest("period must be day, week, month or year")
 		return
 	}
 	metric := q.Get("metric")

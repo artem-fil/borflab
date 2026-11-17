@@ -3,8 +3,6 @@ import { useEffect, useState } from "react";
 import api from "../api";
 import Period from "./Period";
 
-// ЗАМЕНЯЕТ LeaderboardTable.jsx целиком. Default-экспорт переименован: Leaderboard → LeaderboardTable.
-
 const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const G = { green: "#3df0a0", dim: "#2fbf84", line: "rgba(61,240,160,0.35)", mine: "rgba(61,240,160,0.18)" };
 const MEDALS = { 1: "🥇", 2: "🥈", 3: "🥉" };
@@ -105,7 +103,7 @@ function NavBtn({ disabled, onClick, label, children }) {
 }
 
 // Единая строка в em: размер задаёт родитель (в игре 3*u, на странице 14px)
-function Row({ row, ordered }) {
+function Row({ row, ordered, hud }) {
     const [main, ...rest] = ordered;
     return (
         <div
@@ -113,24 +111,34 @@ function Row({ row, ordered }) {
                 display: "flex",
                 alignItems: "center",
                 gap: "0.6em",
-                padding: "0.2em 0.5em",
+                padding: hud ? "0.35em 0.5em" : "0.1em 0.25em",
                 borderBottom: `1px solid ${G.line}`,
                 background: row.Mine ? G.mine : "transparent",
                 color: G.green,
                 fontFamily: MONO,
             }}
         >
-            <span style={{ width: "2.6em", flexShrink: 0, fontWeight: 700, fontSize: "1.1em" }}>#{row.Rank}</span>
+            <span style={{ width: "2em", flexShrink: 0, fontWeight: 700, fontSize: "1.2em" }}>#{row.Rank}</span>
 
             {row.SpriteUrl ? (
                 <img
                     src={row.SpriteUrl}
                     alt=""
                     draggable={false}
-                    style={{ width: "2em", height: "2em", objectFit: "contain", flexShrink: 0 }}
+                    style={{
+                        width: hud ? "4em" : "2em",
+                        height: hud ? "4em" : "2em",
+                        objectFit: "contain",
+                        flexShrink: 0,
+                    }}
                 />
             ) : (
-                <div style={{ width: "2em", flexShrink: 0 }} />
+                <div
+                    style={{
+                        width: hud ? "4em" : "2em",
+                        flexShrink: 0,
+                    }}
+                />
             )}
 
             <div style={{ flex: 1, minWidth: 0, lineHeight: 1.1 }}>
@@ -147,7 +155,7 @@ function Row({ row, ordered }) {
                 </div>
                 <div
                     style={{
-                        fontSize: "0.6em",
+                        fontSize: "0.8em",
                         color: G.dim,
                         overflow: "hidden",
                         textOverflow: "ellipsis",
@@ -161,7 +169,7 @@ function Row({ row, ordered }) {
             <div style={{ textAlign: "right", flexShrink: 0, lineHeight: 1.05 }}>
                 <div style={{ fontSize: "1.5em", fontWeight: 700 }}>{fmtValue(main, row.Metrics[main.Key])}</div>
                 {rest.map((d) => (
-                    <div key={d.Key} style={{ fontSize: "0.6em", color: G.dim }}>
+                    <div key={d.Key} style={{ fontSize: "0.8em", color: G.dim }}>
                         {fmtValue(d, row.Metrics[d.Key])}
                     </div>
                 ))}
@@ -188,7 +196,7 @@ export default function LeaderboardTable({ gameId, monsterId = 0, variant = "pag
     const hud = variant === "hud";
     const { games, error: gamesError } = useGames();
     const game = games?.find((g) => g.Id === gameId);
-    const [period, setPeriod] = useState("week");
+    const [period, setPeriod] = useState(hud ? "day" : "week");
     const [metric, setMetric] = useState(null);
     const [at, setAt] = useState(null); // null = текущий период, иначе "YYYY-MM-DD"
     const [historyOpen, setHistoryOpen] = useState(false);
@@ -224,12 +232,12 @@ export default function LeaderboardTable({ gameId, monsterId = 0, variant = "pag
     return (
         <div
             className={hud ? undefined : "flex flex-col gap-2 w-full"}
-            style={hud ? { width: "100%", display: "flex", flexDirection: "column", gap: "0.5em" } : undefined}
+            style={hud ? { width: "100%", display: "flex", flexDirection: "column", gap: "0.25em" } : undefined}
         >
             {controls && (
                 <>
                     <div className={rowClass} style={rowStyle}>
-                        {PERIODS.map((p) => (
+                        {(hud ? PERIODS.filter((p) => ["day", "all"].includes(p.id)) : PERIODS).map((p) => (
                             <Chip key={p.id} hud={hud} active={p.id === period} onClick={() => pickPeriod(p.id)}>
                                 {p.label}
                             </Chip>
@@ -328,7 +336,7 @@ export default function LeaderboardTable({ gameId, monsterId = 0, variant = "pag
                             ⋮
                         </div>
                     ) : (
-                        <Row key={it.MonsterId} row={it} ordered={ordered} />
+                        <Row key={it.MonsterId} row={it} ordered={ordered} hud={hud} />
                     )
                 )}
             </div>

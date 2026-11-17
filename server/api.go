@@ -83,6 +83,7 @@ type api struct {
 	telegram  *Telegram
 	rpcClient *rpc.Client
 	sseAgent  *SSEAgent
+	staff     *StaffStore
 }
 
 type mintMonsterForm struct {
@@ -96,6 +97,10 @@ type swapMonsterForm struct {
 
 type createPaymentForm struct {
 	ProductId string `json:"productId"`
+}
+
+type saveGameConfigForm struct {
+	Config DodgeConfig `json:"config"`
 }
 
 var productsCatalog = map[string]Product{
@@ -120,9 +125,9 @@ type SwapStatus struct {
 	Error       string `json:"error,omitempty"`
 }
 
-func NewApi(cfg *Config, db *DB, r2 *R2Client, telegram *Telegram, rpcClient *rpc.Client, sseAgent *SSEAgent) *api {
+func NewApi(cfg *Config, db *DB, r2 *R2Client, telegram *Telegram, rpcClient *rpc.Client, sseAgent *SSEAgent, staff *StaffStore) *api {
 
-	return &api{cfg, db, r2, telegram, rpcClient, sseAgent}
+	return &api{cfg, db, r2, telegram, rpcClient, sseAgent, staff}
 }
 
 func (a *api) SyncUser(w *Responder, r *http.Request) {
@@ -314,11 +319,22 @@ func (a *api) GetMonster(w *Responder, r *http.Request) {
 	ctx := r.Context()
 	claims, _ := Claims(r)
 
-	monsterId := Param(r)
+	monsterId, err := strconv.Atoi(Param(r))
+	if err != nil || monsterId <= 0 {
+		w.SendBadRequest("bad monster id")
+		return
+	}
 
-	monster, err := a.db.SelectMonster(ctx, monsterId, claims.Id)
+	role, err := a.staff.RoleOfClaims(ctx, claims)
 	if err != nil {
-		a.DbError(w, err)
+		a.InternalError(w, err)
+		return
+	}
+
+	// чужой и несуществующий монстр неразличимы: оба — 404
+	monster, err := a.db.AccessMonster(ctx, monsterId, claims.Id, role.IsStaff())
+	if err != nil {
+		a.lookupError(w, err, "monster")
 		return
 	}
 
@@ -630,6 +646,67 @@ func (a *api) GetSwapStatus(w *Responder, r *http.Request) {
 	w.Send(raw.(*SwapStatus))
 }
 
+func (a *api) GetGameConfig(w *Responder, r *http.Request) {
+	noCache(w)
+
+	game := games[pathParam(r, "game")]
+	if game == nil || game.Id != "dodge" {
+		w.SendNotFound("unknown game")
+		return
+	}
+
+	raw, exists, err := a.db.GetGameConfig(r.Context(), game.Id)
+	if err != nil {
+		a.InternalError(w, err)
+		return
+	}
+	if !exists {
+		a.InternalError(w, fmt.Errorf("game config %q is missing in DB", game.Id))
+		return
+	}
+
+	cfg, err := DecodeDodgeConfig(raw)
+	if err != nil {
+		a.InternalError(w, fmt.Errorf("game config %q is invalid: %w", game.Id, err))
+		return
+	}
+
+	w.Send(map[string]any{
+		"Config":   cfg,
+		"Defaults": DefaultDodgeConfig(),
+	})
+}
+
+func (a *api) SaveGameConfig(w *Responder, r *http.Request) {
+	game := games[pathParam(r, "game")]
+	if game == nil || game.Id != "dodge" {
+		w.SendNotFound("unknown game")
+		return
+	}
+
+	var form saveGameConfigForm
+	if !readJSON(w, r, &form) {
+		return
+	}
+
+	if err := form.Config.Validate(); err != nil {
+		w.SendBadRequest(err.Error())
+		return
+	}
+
+	if err := a.db.UpsertGameConfig(r.Context(), game.Id, form.Config); err != nil {
+		a.DbError(w, err)
+		return
+	}
+
+	by, _ := Claims(r)
+	LogInfo("Admin", fmt.Sprintf("game config %q updated by %s", game.Id, by.Id))
+
+	w.Send(map[string]any{
+		"Config": form.Config,
+	})
+}
+
 func (a *api) SubscribeSSE(w http.ResponseWriter, r *http.Request) {
 	key := Param(r)
 
@@ -787,7 +864,7 @@ func (a *api) StartSprites(w *Responder, r *http.Request) {
 
 	monster, err := a.db.SelectMonster(ctx, Param(r), claims.Id) // заодно проверка владельца
 	if err != nil {
-		a.DbError(w, err)
+		a.lookupError(w, err, "monster")
 		return
 	}
 
@@ -1369,7 +1446,7 @@ Technical requirements:
 	writer := multipart.NewWriter(body)
 
 	fields := map[string]string{
-		"model":         "gpt-image-1.5",
+		"model":         "gpt-image-2.5-flare",
 		"prompt":        prompt,
 		"n":             "1",
 		"size":          "1536x1024",
@@ -2433,7 +2510,11 @@ func encodeMintSparkCardInstanceData(uri string, user_id, experiment_id int) []b
 
 func (a *api) BadRequestError(w *Responder, err error) {
 	LogError("API", "bad request", err)
-	w.SendInternalError()
+	msg := "bad request"
+	if err != nil {
+		msg = err.Error()
+	}
+	w.SendBadRequest(msg)
 }
 
 func (a *api) NotFoundError(w *Responder) {
@@ -2457,15 +2538,9 @@ func ParseBody(r *http.Request, dst any) error {
 	return json.NewDecoder(limited).Decode(dst)
 }
 
+// Param — значение :id из пути роута.
 func Param(r *http.Request) string {
-	path := strings.Trim(r.URL.Path, "/")
-	parts := strings.Split(path, "/")
-
-	if len(parts) < 2 {
-		return ""
-	}
-
-	return parts[2]
+	return Params(r)["id"]
 }
 
 func uploadImageToPinata(pinataJWT string, base64Image string, fileName string) (string, error) {

@@ -1,7 +1,8 @@
 import PromptEditor from "@components/PromptEditor.jsx";
 import SelectorsPanel from "@components/SelectorsPanel.jsx";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import AdminHeader from "@components/AdminHeader";
+import { useOutletContext } from "react-router-dom";
 import api from "../api.js";
 import { BIOMES, STONES } from "../config.js";
 
@@ -64,7 +65,7 @@ function SlotManager({ slots = [], currentEditingIndex, onSelectSlot }) {
 export default function Dashboard() {
     const [access, setAccess] = useState("loading");
     const [slots, setSlots] = useState([]);
-    const navigate = useNavigate();
+    const { isAdmin: canEdit } = useOutletContext();
 
     // Состояние текущего редактируемого слота
     const [currentEditingIndex, setCurrentEditingIndex] = useState(0);
@@ -159,6 +160,7 @@ export default function Dashboard() {
 
     // Сохранение текущего слота
     const handleSaveCurrentSlot = async () => {
+        if (!canEdit) return;
         const slotNum = currentEditingIndex;
         const nameToSave = slotName.trim() || `Slot ${slotNum + 1}`;
         const payloadToSave = editedPrompt;
@@ -184,6 +186,7 @@ export default function Dashboard() {
 
     // Сделать выбранный слот активным
     const handleActivateCurrentSlot = async () => {
+        if (!canEdit) return;
         await api.activateSlot(currentEditingIndex);
         await loadPrompts(); // Перезагружаем слоты с бэка
     };
@@ -212,20 +215,7 @@ export default function Dashboard() {
 
     return (
         <div className="min-h-screen bg-gray-950 text-gray-100">
-            {/* Header */}
-            <div className="px-4 py-2 border-b border-gray-800 flex items-center">
-                <h1 className="text-sm font-bold text-gray-400 tracking-widest shrink-0">BORFLAB DASHBOARD</h1>
-                <nav className="flex-1 flex justify-center gap-1">
-                    <span className="text-xs px-3 py-1 rounded bg-gray-800 text-gray-200 font-medium">playground</span>
-                    <button
-                        onClick={() => navigate("/gallery")}
-                        className="text-xs px-3 py-1 rounded text-gray-500 hover:bg-gray-800 hover:text-gray-200 transition-colors"
-                    >
-                        gallery
-                    </button>
-                </nav>
-                <div className="shrink-0 w-32" />
-            </div>
+            <AdminHeader />
 
             <div className="flex h-[calc(100vh-49px)]">
                 {/* col 1 — params + slot list */}
@@ -265,13 +255,15 @@ export default function Dashboard() {
                                 type="text"
                                 value={slotName}
                                 onChange={(e) => setSlotName(e.target.value)}
+                                readOnly={!canEdit}
                                 placeholder="Slot name..."
                                 className="bg-gray-950 text-xs text-gray-200 border border-gray-800 focus:border-blue-500 rounded px-2 py-1 flex-1 outline-none font-medium"
                             />
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                            {currentEditingIndex !== 0 && (
+                            {!canEdit && <span className="text-[11px] text-gray-500">view only</span>}
+                            {canEdit && currentEditingIndex !== 0 && (
                                 <button
                                     onClick={handleActivateCurrentSlot}
                                     className="text-xs px-3 py-1 rounded bg-emerald-700 hover:bg-emerald-600 transition-colors font-medium text-white"
@@ -279,12 +271,14 @@ export default function Dashboard() {
                                     Make Active
                                 </button>
                             )}
-                            <button
-                                onClick={handleSaveCurrentSlot}
-                                className="text-xs px-3 py-1 rounded bg-blue-700 hover:bg-blue-600 transition-colors font-medium text-white"
-                            >
-                                Save Changes
-                            </button>
+                            {canEdit && (
+                                <button
+                                    onClick={handleSaveCurrentSlot}
+                                    className="text-xs px-3 py-1 rounded bg-blue-700 hover:bg-blue-600 transition-colors font-medium text-white"
+                                >
+                                    Save Changes
+                                </button>
+                            )}
                         </div>
                     </div>
 
@@ -292,7 +286,7 @@ export default function Dashboard() {
                         Context: {stone} / {biome}
                     </div>
 
-                    <PromptEditor prompt={editedPrompt} stone={stone} biome={biome} onChange={setEditedPrompt} />
+                    <PromptEditor prompt={editedPrompt} stone={stone} biome={biome} onChange={canEdit ? setEditedPrompt : () => {}} />
                 </div>
 
                 {/* col 3 — final prompt readonly */}

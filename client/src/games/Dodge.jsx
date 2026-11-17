@@ -56,6 +56,10 @@ export default function Dodge({ sprites, staticUrl, monsterName, monsterId, onEx
     const [best, setBest] = useState(null);
     const [muted, setMuted] = useState(audio.isMuted());
 
+    const [assetsReady, setAssetsReady] = useState(false);
+    const [gameConfig, setGameConfig] = useState(null);
+    const [configError, setConfigError] = useState(null);
+
     const idleUrl = sprites?.idle;
     const walkUrl = sprites?.walk;
     const hitUrl = sprites?.hit;
@@ -84,12 +88,37 @@ export default function Dodge({ sprites, staticUrl, monsterName, monsterId, onEx
             if (off) return;
             const fb = idle || stat; // деградация: если спрайтов нет — одна статичная картинка
             assetsRef.current = { chamber, orb, idle: fb, walk: walk || fb, hit: hit || fb };
-            setReady(true);
+            setAssetsReady(true);
         })();
         return () => {
             off = true;
         };
     }, [idleUrl, walkUrl, hitUrl, staticUrl]);
+
+    useEffect(() => {
+        let off = false;
+
+        api.getGameConfig(GAME_ID)
+            .then((res) => {
+                if (!res?.Config) {
+                    throw new Error("Server did not return Dodge config");
+                }
+
+                if (!off) setGameConfig(res.Config);
+            })
+            .catch((e) => {
+                console.error("Dodge config load failed:", e);
+                if (!off) setConfigError(e);
+            });
+
+        return () => {
+            off = true;
+        };
+    }, []);
+
+    useEffect(() => {
+        setReady(assetsReady && !!gameConfig);
+    }, [assetsReady, gameConfig]);
 
     // ---------- движок ----------
     const handleGameOver = useCallback(
@@ -123,6 +152,7 @@ export default function Dodge({ sprites, staticUrl, monsterName, monsterId, onEx
         const engine = new DodgeEngine({
             canvas: canvasRef.current,
             assets: assetsRef.current,
+            config: gameConfig,
             callbacks: {
                 onMove: () => audio.play("click", { volume: 0.5 }),
                 onDodge: (n) => {
@@ -144,7 +174,7 @@ export default function Dodge({ sprites, staticUrl, monsterName, monsterId, onEx
             engine.destroy();
             engineRef.current = null;
         };
-    }, [ready, handleGameOver]);
+    }, [ready, handleGameOver, gameConfig]);
 
     useEffect(() => {
         engineRef.current?.resize(
@@ -169,24 +199,40 @@ export default function Dodge({ sprites, staticUrl, monsterName, monsterId, onEx
 
     // ---------- действия ----------
     const start = useCallback(async () => {
+        setConfigError(null);
         if (phaseRef.current === "starting" || phaseRef.current === "playing") return;
+
         audio.unlock();
         go("starting");
-        let session = null;
+
         try {
-            session = await api.startGameSession(GAME_ID, monsterId);
+            const session = await api.startGameSession(GAME_ID, monsterId);
+
+            if (!session?.SessionId || !session?.Config) {
+                throw new Error("Server returned incomplete game session");
+            }
+
+            if (!engineRef.current) {
+                throw new Error("Dodge engine is not initialized");
+            }
+
+            sessionRef.current = session;
+
+            setOrbs(0);
+            setSec(0);
+            setLevel(1);
+            setResult(null);
+
+            engineRef.current.start(session.Seed, session.Config);
+
+            audio.startMusic();
+            go("playing");
         } catch (e) {
-            console.error("session start failed:", e);
+            console.error("Dodge start failed:", e);
+            sessionRef.current = null;
+            go("ready");
+            setConfigError(e);
         }
-        if (!engineRef.current) return; // размонтировали за время запроса
-        sessionRef.current = session;
-        setOrbs(0);
-        setSec(0);
-        setLevel(1);
-        setResult(null);
-        engineRef.current.start(session?.Seed);
-        audio.startMusic();
-        go("playing");
     }, [go, monsterId]);
 
     const press = useCallback((dir) => {
@@ -329,26 +375,6 @@ export default function Dodge({ sprites, staticUrl, monsterName, monsterId, onEx
             <div style={zoneStyle(LAYOUT.buttons.left)} onPointerDown={() => press(-1)} />
             <div style={zoneStyle(LAYOUT.buttons.right)} onPointerDown={() => press(1)} />
         </DodgeFrame>
-    );
-}
-
-// ---------- мелкие компоненты ----------
-function Field({ label, value, u, labelStyle }) {
-    return (
-        <div style={{ minWidth: 0 }}>
-            <div style={labelStyle}>{label}</div>
-            <div
-                style={{
-                    fontSize: 3.6 * u,
-                    fontWeight: 700,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                }}
-            >
-                {value}
-            </div>
-        </div>
     );
 }
 
@@ -525,14 +551,14 @@ function Over({ u, result, monsterId }) {
                     height: "94%",
                     display: "flex",
                     flexDirection: "column",
-                    gap: 2 * u,
+                    gap: 0.5 * u,
                     fontSize: 3 * u,
                     fontFamily: MONO,
                 }}
             >
                 <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 4.2 * u, fontWeight: 700, color: C.red }}>LINK LOST</div>
-                    <div style={{ fontSize: 2.4 * u, color: C.greenDim }}>
+                    <div style={{ fontSize: 4 * u, fontWeight: 700, color: C.red }}>LINK LOST</div>
+                    <div style={{ fontSize: 3 * u, color: C.greenDim }}>
                         {record && <span style={{ color: "#ffd84a" }}>NEW RECORD · </span>}
                         {orbs} ORBS / {fmtTime(seconds)}
                         {rank ? ` · #${rank} of ${total}` : ""}

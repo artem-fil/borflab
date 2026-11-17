@@ -14,9 +14,9 @@ export default function Home() {
     const menuItems = {
         profile: profileImg,
         library: libraryImg,
+        games: storageImg,
         lab: labImg,
         shop: shopImg,
-        storage: storageImg,
         swapomat: swapImg,
         counter: counterImg,
         policy: policyImg,
