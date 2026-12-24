@@ -1,6 +1,6 @@
+import frameImg from "@images/dodge-frame.webp";
 import { useEffect, useRef, useState } from "react";
-import frameImg from "../assets/images/dodge-frame.webp";
-import { FRAME_ASPECT, LAYOUT } from "./core/config";
+import { FRAME_ASPECT, LAYOUT } from "../core/config";
 
 import { C, MONO, pct } from "./dodgeTheme";
 

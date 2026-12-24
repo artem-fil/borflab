@@ -50,7 +50,17 @@ func NewRouter(mddlwr *Middleware, api *api) *Router {
 	router.Handle("GET", "/api/games/:game/leaderboard", mddlwr.RequireAuth(api.GetLeaderboard))
 	router.Handle("POST", "/api/games/:game/sessions", mddlwr.RequireAuth(api.StartGameSession))
 	router.Handle("POST", "/api/games/:game/sessions/:id/finish", mddlwr.RequireAuth(api.FinishGameSession))
-	router.Handle("GET", "/api/games/:game/history", mddlwr.RequireAuth(api.GetLeaderboardHistory))
+	router.Handle("GET", "/api/games/:game/history", mddlwr.RequireAuth(api.GetLeaderboardHistory))
+	// BORF Maze
+	router.Handle("GET", "/api/mazes/me", mddlwr.RequireAuth(api.GetMazeMe))
+	router.Handle("GET", "/api/mazes", mddlwr.RequireAuth(api.GetMazes))
+	router.Handle("POST", "/api/mazes/scan", mddlwr.RequireAuth(api.ScanMaze))
+	router.Handle("POST", "/api/mazes", mddlwr.RequireAuth(api.CreateMaze))
+	router.Handle("PUT", "/api/mazes/:id", mddlwr.RequireAuth(api.UpdateMaze))
+	router.Handle("POST", "/api/mazes/:id/publish", mddlwr.RequireAuth(api.PublishMaze))
+	router.Handle("POST", "/api/mazes/:id/sessions", mddlwr.RequireAuth(api.StartMazeSession))
+	router.Handle("POST", "/api/mazes/:id/sessions/:sid/finish", mddlwr.RequireAuth(api.FinishMazeSession))
+	router.Handle("GET", "/api/mazes/:id/leaderboard", mddlwr.RequireAuth(api.GetMazeLeaderboard))
 
 	router.Handle("GET", "/api/task/:id", mddlwr.RequireAuth(api.GetTaskStatus))
 	router.Handle("GET", "/api/mint/:id", mddlwr.RequireAuth(api.GetMintStatus))

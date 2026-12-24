@@ -164,11 +164,11 @@ export const GAMES = {
         active: true,
     },
     */
-    pacman: {
-        name: "Pacman",
+    maze: {
+        name: "Maze",
         image: pacman,
         description: "Don't make me laugh.",
-        active: false,
+        active: true,
     },
     needforfeed: {
         name: "Need for Feed",

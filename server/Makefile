@@ -16,13 +16,13 @@ deploy-setup:
 	ssh $(server) "bash -s" < deploy/setup.sh
 
 deploy-server: build
-	scp /tmp/$(project) $(server):/tmp/
+	scp -l 8000 /tmp/$(project) $(server):/tmp/
 	ssh $(server) "bash -s" < deploy/server.sh
 
 deploy-client:
 	cd ../client && npm ci && npm run build
 	pushd ../client && tar czf /tmp/$(project)-client.tar.gz ./dist && popd
-	scp /tmp/$(project)-client.tar.gz $(server):$(project)
+	scp -l 8000 /tmp/$(project)-client.tar.gz $(server):$(project)
 	ssh $(server) "bash -s" < deploy/client.sh
 
 deploy: deploy-server deploy-client

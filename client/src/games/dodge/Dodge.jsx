@@ -1,12 +1,12 @@
 import LeaderboardTable from "@components/LeaderboardTable"; // ← поправь путь
+import chamberImg from "@images/dodge-chamber.webp";
+import orbImg from "@images/dodge-orb.png";
 import { useCallback, useEffect, useRef, useState } from "react";
-import api from "../api";
-import chamberImg from "../assets/images/dodge-chamber.webp";
-import orbImg from "../assets/images/dodge-orb.png";
-import store from "../store";
-import { audio } from "./core/audio";
-import { LAYOUT } from "./core/config";
-import { DodgeEngine } from "./core/engine";
+import api from "../../api";
+import store from "../../store";
+import { audio } from "../core/audio";
+import { LAYOUT } from "../core/config";
+import { DodgeEngine } from "../core/engine";
 import DodgeFrame from "./DodgeFrame";
 import { C, MONO, pct } from "./dodgeTheme";
 

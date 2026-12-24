@@ -398,4 +398,41 @@ export default {
             },
         });
     },
+
+    // Вставить в объект `export default { ... }` в api.js, рядом с методами игр.
+    // Контракт эндпоинтов описан в BACKEND.md.
+
+    async getMazes({ scope = "community", page = 1, limit = 20, random, exclude } = {}) {
+        return request("/api/mazes", { params: { scope, page, limit, random, exclude, _: Date.now() } });
+    },
+    async getMazeMe() {
+        return request("/api/mazes/me", { params: { _: Date.now() } });
+    },
+    async scanMaze(formData) {
+        return request("/api/mazes/scan", { method: "POST", body: formData, timeout: 60_000 });
+    },
+    async createMaze({ grid, title }) {
+        return request("/api/mazes", { method: "POST", body: { grid, title } });
+    },
+    async updateMaze(id, { grid, title }) {
+        return request(`/api/mazes/${id}`, { method: "PUT", body: { grid, title } });
+    },
+    async publishMaze(id) {
+        return request(`/api/mazes/${id}/publish`, { method: "POST" });
+    },
+    // → { SessionId, Seed, Chasers: [...], Unlocks }
+    async startMazeSession(mazeId, monsterId, test) {
+        return request(`/api/mazes/${mazeId}/sessions`, {
+            method: "POST",
+            body: { monster_id: monsterId, test: !!test },
+        });
+    },
+    // → { Record, Rank, Total, Best, Score, MazeStatus, MazesCompleted }
+    async finishMazeSession(mazeId, sessionId, body) {
+        return request(`/api/mazes/${mazeId}/sessions/${sessionId}/finish`, { method: "POST", body, timeout: 15000 });
+    },
+    // → { Completed, Borfs, Rows: [{ Rank, Name, BorfologistId, AvatarUrl, Seconds, Me }] }
+    async getMazeLeaderboard(mazeId, monsterId) {
+        return request(`/api/mazes/${mazeId}/leaderboard`, { params: { monster_id: monsterId, _: Date.now() } });
+    },
 };

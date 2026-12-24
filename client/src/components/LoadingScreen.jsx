@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import DodgeFrame from "../games/DodgeFrame";
-import { C, MONO } from "../games/dodgeTheme";
+import DodgeFrame from "../games/dodge/DodgeFrame";
+import { C, MONO } from "../games/dodge/dodgeTheme";
 import store from "../store";
 
 const FIRST = "Analyzing attributes...";

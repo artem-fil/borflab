@@ -1,12 +1,13 @@
 import LoadingScreen from "@components/LoadingScreen";
-import Dodge from "@games/Dodge";
+import Dodge from "@games/dodge/Dodge";
+import Maze from "@games/maze/Maze";
 import { useMonsterSprites } from "@hooks/monsterSprites";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import api from "../api";
 import { gamesPath } from "../routes";
 
-const GAME_COMPONENTS = { dodge: Dodge };
+const GAME_COMPONENTS = { dodge: Dodge, maze: Maze };
 
 /**
  * /play/:gameId/:monsterId — единственная точка входа в игру.
@@ -81,9 +82,11 @@ function PlayReady({ Game, gameId, monster: initial }) {
         <Game
             sprites={sprites}
             staticUrl={staticUrl}
+            monster={monster}
             monsterName={monster.Name}
             monsterId={monster.Id}
             onExit={() => navigate(gamesPath({ monsterId: monster.Id }), { replace: true })}
+            onChangeBorf={() => navigate(gamesPath({ pick: gameId }), { replace: true })}
         />
     );
 }
@@ -98,7 +101,11 @@ function describeError(e) {
                 text: "It doesn't exist or isn't in your collection. The link may be wrong.",
             };
         case 409:
-            return { title: "Monster isn't ready yet", text: "It's still being generated. Check back soon.", canRetry: true };
+            return {
+                title: "Monster isn't ready yet",
+                text: "It's still being generated. Check back soon.",
+                canRetry: true,
+            };
         default:
             return { title: "Connection problem", text: "Couldn't reach the server.", canRetry: true };
     }
